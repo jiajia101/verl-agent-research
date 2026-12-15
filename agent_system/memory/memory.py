@@ -24,10 +24,10 @@ class SimpleMemory(BaseMemory):
         self._data = None
         self.keys = None
         self.batch_size = 0
-
+####获取并行环境数量
     def __len__(self):
         return len(self._data)
-
+####	获取指定环境的历史记录
     def __getitem__(self, idx):
         return self._data[idx]
 

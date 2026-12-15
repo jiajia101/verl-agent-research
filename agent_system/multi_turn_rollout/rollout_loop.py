@@ -281,7 +281,7 @@ class TrajectoryCollector:
             data=collate_fn(effective_batch)
         )
         return gen_batch_output
-
+####一批轨迹怎样采集？
     def vanilla_multi_turn_loop(
             self,
             gen_batch: DataProto, 
@@ -305,11 +305,20 @@ class TrajectoryCollector:
 
         batch_size = len(gen_batch.batch)
 
+#####其中 obs 是当前所有环境的观测，infos 是环境提供的辅助信息。
         # Initial observations from the environment
         obs, infos = envs.reset(kwargs=gen_batch.non_tensor_batch.pop('env_kwargs', None))
 
+##第一个：经过模板组织的完整文本观测。用于输入模型
+###第二个：	图像观测	多模态任务
+###环境返回的原始文本观测	用于GiGPO 状态匹配
         lenght_obs = len(obs['text']) if obs['text'] is not None else len(obs['image'])
         assert len(gen_batch.batch) == lenght_obs, f"gen_batch size {len(gen_batch.batch)} does not match obs size {lenght_obs}"
+
+        '''
+        uid	任务组 ID	同一个任务复制出的三条轨迹共享一个 ID
+        traj_uid	单条轨迹 ID	每条轨迹都有独立 ID，同轨迹所有步骤共享
+        '''
         
         if self.config.env.rollout.n > 0: # env grouping
             uid_batch = []
@@ -481,6 +490,20 @@ class TrajectoryCollector:
 
         return total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid, total_tool_callings
 
+
+###self	当前轨迹收集器对象
+###gen_batch	初始生成批次
+
+####actor_rollout_wg	负责调用策略模型生成响应的工作组
+###可以暂时理解为能够调用大语言模型进行推理的对象。
+
+
+###envs	环境管理器
+##负责管理多个并行环境。它主要提供两个接口:envs.reset(),初始化环境，获得初始化观测
+###envs.step(actions) ：执行动作，获取下一步观测、奖励、结束标记等信息。
+
+###is_train	当前是否处于训练阶段
+
     def multi_turn_loop(
             self,
             gen_batch: DataProto, 
@@ -502,7 +525,10 @@ class TrajectoryCollector:
         """
         if is_train:
             gen_batch = gen_batch.repeat(repeat_times=self.config.env.rollout.n, interleave=True)
-            
+##这段代码负责按照组大小扩展训练批次。
+
+#######第二步：判断采样方式
+#      
         # Initial observations from the environment
         if self.config.algorithm.filter_groups.enable and is_train:
             # Dynamic Sampling (for DAPO and Dynamic GiGPO)
@@ -512,6 +538,7 @@ class TrajectoryCollector:
                 actor_rollout_wg=actor_rollout_wg,
                 envs=envs,
             )
+
         else:
             # Vanilla Sampling   
             total_batch_list, total_episode_rewards, total_episode_lengths, total_success, total_traj_uid, totoal_tool_callings = \
@@ -525,7 +552,7 @@ class TrajectoryCollector:
         assert len(total_batch_list) == len(total_traj_uid)
         assert len(total_batch_list) == len(totoal_tool_callings)
         
-
+#####第三步：整理采样结果——将采集的轨迹转换为后续训练使用的 DataProto。
         # Create trajectory data
         gen_batch_output: DataProto = self.gather_rollout_data(
             total_batch_list=total_batch_list,
